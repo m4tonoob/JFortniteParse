@@ -49,6 +49,7 @@ object ObjectTypeRegistry {
         registerClass(UDataAsset::class.java)
         registerClass(UDataTable::class.java)
         registerClass(UEnum::class.java)
+        registerClass(UFont::class.java)
         registerClass(UFunction::class.java)
         registerClass(ULevel::class.java)
         registerClass(ULightComponent::class.java)

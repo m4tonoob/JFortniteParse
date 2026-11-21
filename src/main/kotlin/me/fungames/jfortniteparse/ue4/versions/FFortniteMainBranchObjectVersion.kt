@@ -181,6 +181,9 @@ object FFortniteMainBranchObjectVersion {
     const val PCGChangedSurfaceSamplerDefaultGridCreationMode = 207
     const val LandscapeAdvancedWeightBlending = 225
 
+    // UEnum now has an underlying type
+    const val EnumUnderlyingType = 255
+
     // -----<new versions can be added above this line>-------------------------------------------------
     const val VersionPlusOne = 269
     const val LatestVersion = VersionPlusOne - 1

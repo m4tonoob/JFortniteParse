@@ -5,6 +5,7 @@ import me.fungames.jfortniteparse.ue4.assets.reader.FAssetArchive
 import me.fungames.jfortniteparse.ue4.objects.core.misc.FGuid
 import me.fungames.jfortniteparse.ue4.objects.uobject.EObjectFlags
 import me.fungames.jfortniteparse.ue4.objects.uobject.serialization.deserializeUnversionedProperties
+import me.fungames.jfortniteparse.ue4.versions.FFrameworkObjectVersion
 
 enum class EUserDefinedStructureStatus {
     /** Struct is in an unknown state. */
@@ -23,10 +24,11 @@ class UUserDefinedStruct : UScriptStruct() {
 
     override fun deserialize(Ar: FAssetArchive, validPos: Int) {
         super.deserialize(Ar, validPos)
+        Status = getOrDefault("Status", EUserDefinedStructureStatus.UDSS_UpToDate)
         if (hasAnyFlags(EObjectFlags.RF_ClassDefaultObject.value)) {
             return
         }
-        if (false && EUserDefinedStructureStatus.UDSS_UpToDate == Status) {
+        if (Status == EUserDefinedStructureStatus.UDSS_UpToDate && FFrameworkObjectVersion.get(Ar) >= FFrameworkObjectVersion.UserDefinedStructsStoreDefaultInstance) {
             // UScriptStruct::SerializeItem
             val defaultProperties = mutableListOf<FPropertyTag>() // TODO should we save this?
             if (Ar.useUnversionedPropertySerialization) {

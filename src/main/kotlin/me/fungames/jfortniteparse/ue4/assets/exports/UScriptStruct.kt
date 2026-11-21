@@ -1,6 +1,7 @@
 package me.fungames.jfortniteparse.ue4.assets.exports
 
 import me.fungames.jfortniteparse.ue4.assets.OnlyAnnotated
+import me.fungames.jfortniteparse.ue4.assets.reader.FAssetArchive
 import me.fungames.jfortniteparse.ue4.assets.unprefix
 import me.fungames.jfortniteparse.ue4.objects.uobject.FName
 
@@ -18,6 +19,7 @@ open class UScriptStruct : UStruct {
             }
         }
     var useClassProperties = false
+    var structFlags = 0u
 
     @JvmOverloads
     constructor(name: FName = FName.NAME_None) : super() {
@@ -28,5 +30,10 @@ open class UScriptStruct : UStruct {
     constructor(clazz: Class<*>?, name: FName = clazz?.let { FName(it.simpleName.unprefix()) } ?: FName.NAME_None) : this(name) {
         structClass = clazz
         useClassProperties = true
+    }
+
+    override fun deserialize(Ar: FAssetArchive, validPos: Int) {
+        super.deserialize(Ar, validPos)
+        structFlags = Ar.readUInt32()
     }
 }
