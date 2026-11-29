@@ -5,10 +5,12 @@ import kotlin.UInt;
 import me.fungames.jfortniteparse.Globals;
 import me.fungames.jfortniteparse.ue4.assets.UProperty;
 import me.fungames.jfortniteparse.ue4.assets.UStruct;
+import me.fungames.jfortniteparse.ue4.assets.exports.UObject;
 import me.fungames.jfortniteparse.ue4.assets.exports.UStaticMesh;
 import me.fungames.jfortniteparse.ue4.assets.reader.FAssetArchive;
 import me.fungames.jfortniteparse.ue4.objects.core.math.FColor;
 import me.fungames.jfortniteparse.ue4.reader.FArchive;
+import me.fungames.jfortniteparse.ue4.versions.FFortniteMainBranchObjectVersion;
 import me.fungames.jfortniteparse.ue4.versions.VersionsKt;
 import org.jetbrains.annotations.NotNull;
 
@@ -43,13 +45,25 @@ public class UStaticMeshComponent extends UMeshComponent {
     public List<FStreamingTextureBuildInfo> StreamingTextureData;
     public FLightmassPrimitiveSettings LightmassSettings;
 
+    public Lazy<UObject> MeshPaintTextureCooked;
+
     @Override
     public void deserialize(@NotNull FAssetArchive Ar, int validPos) {
         super.deserialize(Ar, validPos);
+        if (Ar.pos() == validPos) {
+            return;
+        }
         int lodDataNum = Ar.readInt32();
         if (lodDataNum > 0) {
             Globals.LOG_JFP.debug("Skipping {} LODData entries", lodDataNum);
             Ar.seek(validPos);
+            return;
+        }
+        if (FFortniteMainBranchObjectVersion.get(Ar) >= FFortniteMainBranchObjectVersion.MeshPaintTextureUsesEditorOnly) {
+            boolean serializeAsCookedData = Ar.readBoolean();
+            if (serializeAsCookedData) {
+                MeshPaintTextureCooked = Ar.readObject();
+            }
         }
     }
 

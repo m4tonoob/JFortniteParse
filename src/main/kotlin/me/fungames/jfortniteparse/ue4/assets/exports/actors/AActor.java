@@ -7,9 +7,14 @@ import me.fungames.jfortniteparse.ue4.assets.enums.ETickingGroup;
 import me.fungames.jfortniteparse.ue4.assets.exports.UObject;
 import me.fungames.jfortniteparse.ue4.assets.exports.components.UActorComponent;
 import me.fungames.jfortniteparse.ue4.assets.exports.components.USceneComponent;
+import me.fungames.jfortniteparse.ue4.assets.reader.FAssetArchive;
+import me.fungames.jfortniteparse.ue4.objects.core.misc.FGuid;
 import me.fungames.jfortniteparse.ue4.objects.uobject.FMulticastScriptDelegate;
 import me.fungames.jfortniteparse.ue4.objects.uobject.FName;
 import me.fungames.jfortniteparse.ue4.objects.uobject.FPackageIndex;
+import me.fungames.jfortniteparse.ue4.versions.FFortniteMainBranchObjectVersion;
+import me.fungames.jfortniteparse.ue4.versions.FUE5SpecialProjectStreamObjectVersion;
+import org.jetbrains.annotations.NotNull;
 
 import java.util.List;
 
@@ -92,6 +97,29 @@ public class AActor extends UObject {
     public FMulticastScriptDelegate OnEndPlay;
     public List<Lazy<UActorComponent>> InstanceComponents;
     public List<Lazy<UActorComponent>> BlueprintCreatedComponents;
+    public String ActorLabel;
+    public FGuid ActorGuid;
+    public FGuid ActorInstanceGuid;
+
+    @Override
+    public void deserialize(@NotNull FAssetArchive Ar, int validPos) {
+        super.deserialize(Ar, validPos);
+        // CUE4Parse stops here too, it says class defaults rarely overread.
+        if (Ar.pos() >= validPos) {
+            return;
+        }
+        if (FUE5SpecialProjectStreamObjectVersion.get(Ar) >= FUE5SpecialProjectStreamObjectVersion.SerializeActorLabelInCookedBuilds) {
+            boolean isCooked = Ar.readBoolean();
+            if (isCooked) {
+                ActorLabel = Ar.readString();
+            }
+        }
+        // Game files are always cooked.
+        if (FFortniteMainBranchObjectVersion.get(Ar) >= FFortniteMainBranchObjectVersion.LevelInstanceStaticLightingSupport) {
+            ActorGuid = new FGuid(Ar);
+            ActorInstanceGuid = new FGuid(Ar);
+        }
+    }
 
     @UStruct
     public static class FTickFunction {

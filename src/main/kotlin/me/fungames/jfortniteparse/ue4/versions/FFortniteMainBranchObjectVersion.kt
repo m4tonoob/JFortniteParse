@@ -173,6 +173,13 @@ object FFortniteMainBranchObjectVersion {
     const val WorldPartitionHLODActorUseSourceCellGuid = 83
     const val WaterBodyStaticMeshFixup = 111
     const val SkeletalHalfEdgeData = 134
+
+    // Cooked actors serialize their actor and instance guids.
+    const val LevelInstanceStaticLightingSupport = 150
+
+    // Static mesh components serialize the cooked mesh paint texture.
+    const val MeshPaintTextureUsesEditorOnly = 166
+
     const val SolverIterationsDataSupportInChaosVisualDebugger = 170
 
     // FSoftObjectPath::SubPathString changed to FUtf8String
