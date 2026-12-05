@@ -41,9 +41,20 @@ class FStore(Ar: FAssetRegistryReader) {
         val nums = Array(11) { Ar.readInt32() }
 
         if (order == ELoadOrder.TextFirst) {
-            Ar.skip(4) // textDataBytes
+            val textDataBytes = Ar.readInt32()
             Ar.alignPosInArchive()
-            texts = Array(nums[4]) { Ar.readString() }
+            texts = if (Ar.version >= FAssetRegistryVersion.Type.TextOffsetTable) {
+                val offsets = IntArray(nums[4]) { Ar.readInt32() }
+                Ar.alignPosInArchive()
+                val blob = Ar.read(textDataBytes)
+                Array(nums[4]) {
+                    var end = offsets[it]
+                    while (blob[end] != 0.toByte()) end++
+                    String(blob, offsets[it], end - offsets[it], Charsets.UTF_8)
+                }
+            } else {
+                Array(nums[4]) { Ar.readString() }
+            }
         }
 
         if (order == ELoadOrder.TextFirst) Ar.alignPosInArchive()

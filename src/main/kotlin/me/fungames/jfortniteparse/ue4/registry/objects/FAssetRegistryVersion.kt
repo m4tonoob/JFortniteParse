@@ -73,6 +73,8 @@ class FAssetRegistryVersion(Ar: FArchive) : Comparable<FAssetRegistryVersion.Typ
         TagSetMapSupports64BitStringNum,
         /** Tag data store is now memory mapped (requires 16-byte alignment) */
         MemoryMappedTagDataStore,
+        /** Store texts are a uint32 offset table plus one NUL-terminated UTF-8 blob (Fortnite 44.00) */
+        TextOffsetTable,
     }
 
     val guid = FGuid(Ar)

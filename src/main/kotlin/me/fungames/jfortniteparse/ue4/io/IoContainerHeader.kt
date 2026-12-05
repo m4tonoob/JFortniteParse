@@ -1,5 +1,6 @@
 package me.fungames.jfortniteparse.ue4.io
 
+import me.fungames.jfortniteparse.LOG_JFP
 import me.fungames.jfortniteparse.ue4.objects.uobject.FPackageId
 import me.fungames.jfortniteparse.ue4.objects.uobject.serialization.FMappedName
 import me.fungames.jfortniteparse.ue4.objects.uobject.serialization.FNameMap
@@ -105,6 +106,8 @@ object EIoContainerHeaderVersion {
     const val NoExportInfo = 3
     const val SoftPackageReferences = 4
     const val SoftPackageReferencesOffset = 5
+    const val RefOnlyPackages = 6
+    const val AlignedArrays = 7
 
     const val Latest = LocalizedPackages
 }
@@ -125,6 +128,7 @@ class FIoContainerHeader {
     var packageRedirects: Array<FIoContainerHeaderPackageRedirect>
     var softPackageReferences: FIoContainerHeaderSoftPackageReferences? = null
     var softPackageReferencesSerialInfo: FIoContainerHeaderSerialInfo? = null
+    var refOnlyPackageIds: Array<FPackageId> = emptyArray()
 
     constructor(Ar: FArchive) {
         var version = if (Ar.game >= GAME_UE5_BASE) EIoContainerHeaderVersion.Initial else EIoContainerHeaderVersion.BeforeVersionWasAdded
@@ -134,6 +138,9 @@ class FIoContainerHeader {
                 throw IllegalStateException("Invalid container header signature: 0x%08X != 0x%08X".format(signature, SIGNATURE))
             }
             version = Ar.readInt32()
+            if (version > EIoContainerHeaderVersion.AlignedArrays) {
+                LOG_JFP.warn("Unknown IoContainerHeader version $version, reading as AlignedArrays (${EIoContainerHeaderVersion.AlignedArrays})")
+            }
         }
         containerId = FIoContainerId(Ar)
         if (version < EIoContainerHeaderVersion.OptionalSegmentPackages) {
@@ -146,31 +153,58 @@ class FIoContainerHeader {
                 redirectsNameMap.load(names, nameHashes, FMappedName.EType.Container)
             }
         }
-        packageIds = Ar.readTArray { FPackageId(Ar) }
-        val storeEntriesNum = Ar.readInt32()
-        val storeEntriesEnd = Ar.pos() + storeEntriesNum
-        storeEntries = Array(packageIds.size) { FFilePackageStoreEntry(Ar, version) }
-        Ar.seek(storeEntriesEnd)
+        val (ids, entries) = readPackageArrays(Ar, version)
+        packageIds = ids
+        storeEntries = entries
         if (version >= EIoContainerHeaderVersion.OptionalSegmentPackages) {
-            optionalSegmentPackageIds = Ar.readTArray { FPackageId(Ar) }
-            val optionalSegmentStoreEntriesNum = Ar.readInt32()
-            val optionalSegmentStoreEntriesEnd = Ar.pos() + optionalSegmentStoreEntriesNum
-            optionalSegmentStoreEntries = Array(optionalSegmentPackageIds!!.size) { FFilePackageStoreEntry(Ar, version) }
-            Ar.seek(optionalSegmentStoreEntriesEnd)
+            val (optionalIds, optionalEntries) = readPackageArrays(Ar, version)
+            optionalSegmentPackageIds = optionalIds
+            optionalSegmentStoreEntries = optionalEntries
         }
         if (version >= EIoContainerHeaderVersion.Initial) {
             redirectsNameMap.load(Ar, FMappedName.EType.Container)
         }
-        if (version >= EIoContainerHeaderVersion.LocalizedPackages) {
-            localizedPackages = Ar.readTArray { FIoContainerHeaderLocalizedPackage(Ar) }
+        if (version >= EIoContainerHeaderVersion.AlignedArrays) {
+            Ar.seek((Ar.pos() + 7) and 7.inv())
+            val numLocalizedPackages = Ar.readInt32()
+            val numPackageRedirects = Ar.readInt32()
+            val numRefOnlyPackages = Ar.readInt32()
+            Ar.skip(4) // reserved
+            localizedPackages = Array(numLocalizedPackages) { FIoContainerHeaderLocalizedPackage(Ar) }
+            packageRedirects = Array(numPackageRedirects) { FIoContainerHeaderPackageRedirect(Ar, version) }
+            refOnlyPackageIds = Array(numRefOnlyPackages) { FPackageId(Ar) }
         } else {
-            culturePackageMap = Ar.readTMap { Ar.readString() to Ar.readTArray { FIoContainerHeaderPackageRedirect(Ar, version) } }
+            if (version >= EIoContainerHeaderVersion.LocalizedPackages) {
+                localizedPackages = Ar.readTArray { FIoContainerHeaderLocalizedPackage(Ar) }
+            } else {
+                culturePackageMap = Ar.readTMap { Ar.readString() to Ar.readTArray { FIoContainerHeaderPackageRedirect(Ar, version) } }
+            }
+            packageRedirects = Ar.readTArray { FIoContainerHeaderPackageRedirect(Ar, version) }
+            if (version >= EIoContainerHeaderVersion.RefOnlyPackages) {
+                refOnlyPackageIds = Ar.readTArray { FPackageId(Ar) }
+            }
         }
-        packageRedirects = Ar.readTArray { FIoContainerHeaderPackageRedirect(Ar, version) }
         if (version == EIoContainerHeaderVersion.SoftPackageReferences) {
             softPackageReferences = FIoContainerHeaderSoftPackageReferences(Ar)
         } else if (version >= EIoContainerHeaderVersion.SoftPackageReferencesOffset) {
             softPackageReferencesSerialInfo = FIoContainerHeaderSerialInfo(Ar)
         }
+    }
+
+    private fun readPackageArrays(Ar: FArchive, version: Int): Pair<Array<FPackageId>, Array<FFilePackageStoreEntry>> {
+        val packageIds: Array<FPackageId>
+        val storeEntriesSize: Int
+        if (version >= EIoContainerHeaderVersion.AlignedArrays) {
+            val numPackageIds = Ar.readInt32()
+            storeEntriesSize = Ar.readInt32()
+            packageIds = Array(numPackageIds) { FPackageId(Ar) }
+        } else {
+            packageIds = Ar.readTArray { FPackageId(Ar) }
+            storeEntriesSize = Ar.readInt32()
+        }
+        val storeEntriesEnd = Ar.pos() + storeEntriesSize
+        val storeEntries = Array(packageIds.size) { FFilePackageStoreEntry(Ar, version) }
+        Ar.seek(storeEntriesEnd)
+        return packageIds to storeEntries
     }
 }
