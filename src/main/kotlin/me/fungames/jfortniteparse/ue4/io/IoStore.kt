@@ -36,6 +36,7 @@ enum class EIoStoreTocVersion {
     ReplaceIoChunkHashWithIoHash,
     AddedSourceHashes,          // UE6.0 - header reserved7 became TocSourceHashCount
     ContainerEncryptionMethod,  // UE6.0 (Fortnite 42.10) - header carries EncryptionMethod + IV count; IV array follows the compression blocks
+    Fortnite4400,               // Fortnite 44.00 - same TOC layout as ContainerEncryptionMethod, Epic's name is not public yet.
 }
 
 const val IO_CONTAINER_FLAG_COMPRESSED = 1 shl 0
