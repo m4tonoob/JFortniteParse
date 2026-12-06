@@ -7,7 +7,7 @@ import me.fungames.jfortniteparse.ue4.objects.core.i18n.FText;
 import me.fungames.jfortniteparse.ue4.objects.core.math.FLinearColor;
 
 public class FortRarityData extends UDataAsset {
-    @UProperty(arrayDim = 8)
+    @UProperty(arrayDim = 9)
     public FortRarityItemData[] RarityCollection;
 
     @UStruct

@@ -10,5 +10,6 @@ enum class EFortRarity(val rarityName: FText) {
     Legendary(FText("Fort.Rarity", "Legendary", "Legendary")),
     Mythic(FText("Fort.Rarity", "Mythic", "Mythic")),
     Transcendent(FText("Fort.Rarity", "Transcendent", "Transcendent")),
+    Immortal(FText("Fort.Rarity", "Immortal", "Immortal")),
     Unattainable(FText("Fort.Rarity", "Unattainable", "Unattainable"))
 }
