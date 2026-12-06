@@ -81,15 +81,19 @@ abstract class PakFileProvider : AbstractFileProvider(), CoroutineScope {
     }
 
     protected open fun mount(reader: AbstractAesVfsReader) {
-        // Skip file indexing for on-demand readers — their 26K+ files would pollute
-        // the global files map, causing massive slowdowns and breaking searches.
+        // Skip file indexing for CDN-backed on-demand readers: their files would pollute the global files map.
+        // Linked readers (manifest or local UCAS) are indexed like any other; they only fill paths no other reader owns.
         // The reader still gets added to mountedPaks so saveChunk() can find chunks.
-        val isOnDemand = reader is FIoStoreReaderImpl && reader.onDemandContainer != null
-        if (!isOnDemand) {
+        val isCdnBacked = reader is FIoStoreReaderImpl && reader.isCdnBacked
+        if (!isCdnBacked) {
+            val isLinked = reader is FIoStoreReaderImpl && reader.onDemandContainer != null
+            fun put(key: String, gameFile: GameFile) {
+                if (isLinked) files.putIfAbsent(key, gameFile) else files[key] = gameFile
+            }
             val gameFiles = reader.readIndex()
             for (gameFile in gameFiles) {
                 val fullPath = gameFile.path.lowercase()
-                files[fullPath] = gameFile
+                put(fullPath, gameFile)
                 // Register virtual path alias for Game Feature plugin content.
                 // Files indexed as "fortnitegame/plugins/gamefeatures/brcosmetics/content/ui/..."
                 // also need to be findable as "brcosmetics/ui/..." (the UE virtual mount path).
@@ -102,7 +106,7 @@ abstract class PakFileProvider : AbstractFileProvider(), CoroutineScope {
                         val featureName = afterGF.substring(0, contentIdx) // "brcosmetics"
                         val remainder = afterGF.substring(contentIdx + "/content".length) // "/ui/..."
                         val virtualPath = featureName + remainder // "brcosmetics/ui/..."
-                        files[virtualPath] = gameFile
+                        put(virtualPath, gameFile)
                     }
                 }
             }
@@ -237,6 +241,7 @@ abstract class PakFileProvider : AbstractFileProvider(), CoroutineScope {
 
                     reader.customEncryption = customEncryption
                     reader.onDemandContainer = container
+                    reader.isCdnBacked = true
 
                     if (reader.isEncrypted()) {
                         if (reader.encryptionKeyGuid !in requiredKeys) requiredKeys.add(reader.encryptionKeyGuid)

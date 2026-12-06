@@ -256,6 +256,8 @@ class FIoStoreReaderImpl : AbstractAesVfsReader {
     private var _directoryIndexReader: FIoDirectoryIndexReader? = null
     /** On-demand container data from .uondemandtoc, provides the container header */
     var onDemandContainer: FOnDemandTocContainerEntry? = null
+    /** True when the data streams from the on-demand CDN; false for a linked reader backed by a local or manifest UCAS. */
+    var isCdnBacked = false
     private val directoryIndexReaderLock = Object()
     val directoryIndexReader: FIoDirectoryIndexReader? get() {
         synchronized(directoryIndexReaderLock) {
