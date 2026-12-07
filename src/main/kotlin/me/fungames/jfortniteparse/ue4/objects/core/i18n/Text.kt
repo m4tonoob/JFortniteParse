@@ -391,6 +391,8 @@ sealed class FTextHistory {
         var key: String
 
         override val text: String
+        /** Locres namespace of the translations: the table's own, or the table id when the table or key is missing (as CUE4Parse) */
+        var namespace: String
 
         constructor(Ar: FArchive) {
             if (Ar !is FAssetArchive) {
@@ -399,14 +401,19 @@ sealed class FTextHistory {
             tableId = Ar.readFName()
             key = Ar.readString()
             // A missing table or key must not fail the whole package
-            text = Ar.provider?.loadObject<UStringTable>(tableId.text)?.entries?.get(key) ?: ""
+            val table = Ar.provider?.loadObject<UStringTable>(tableId.text)
+            text = table?.entries?.get(key) ?: ""
+            namespace = if (table?.entries?.containsKey(key) == true) table.tableNamespace else tableId.text
         }
 
-        constructor(tableId: FName, key: String, text: String) {
+        constructor(tableId: FName, key: String, text: String, namespace: String = tableId.text) {
             this.tableId = tableId
             this.key = key
             this.text = text
+            this.namespace = namespace
         }
+
+        override fun localized(locres: Locres?) = locres?.texts?.stringData?.get(namespace)?.get(key) ?: text
 
         override fun serialize(Ar: FArchiveWriter) {
             if (Ar !is FAssetArchiveWriter) {
