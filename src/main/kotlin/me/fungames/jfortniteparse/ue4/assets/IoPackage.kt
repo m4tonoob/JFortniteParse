@@ -4,6 +4,7 @@ import com.github.salomonbrys.kotson.jsonObject
 import com.google.gson.Gson
 import me.fungames.jfortniteparse.GFatalObjectSerializationErrors
 import me.fungames.jfortniteparse.LOG_STREAMING
+import me.fungames.jfortniteparse.exceptions.ParserException
 import me.fungames.jfortniteparse.fileprovider.FileProvider
 import me.fungames.jfortniteparse.ue4.assets.exports.UObject
 import me.fungames.jfortniteparse.ue4.assets.exports.UScriptStruct
@@ -22,6 +23,7 @@ import me.fungames.jfortniteparse.ue4.versions.EUnrealEngineObjectUE5Version
 import me.fungames.jfortniteparse.ue4.versions.GAME_UE5
 import me.fungames.jfortniteparse.ue4.versions.GAME_UE5_BASE
 import me.fungames.jfortniteparse.ue4.versions.VersionContainer
+import me.fungames.jfortniteparse.util.align
 import me.fungames.jfortniteparse.util.get
 import java.nio.ByteBuffer
 
@@ -61,8 +63,10 @@ class IoPackage : Package {
 
         if (versions.game >= GAME_UE5_BASE) {
             val summary = FZenPackageSummary(Ar)
+            var zenVersion = -1
             if (summary.bHasVersioningInfo) {
                 val versioningInfo = FZenPackageVersioningInfo(Ar)
+                zenVersion = versioningInfo.version
                 if (!versions.explicitVer) {
                     versions.ver = versioningInfo.packageVersion.value
                     versions.customVersions = versioningInfo.customVersions.toList()
@@ -85,7 +89,12 @@ class IoPackage : Package {
             packageFlags = summary.packageFlags.toInt()
             name = fileName
 
-            if (versions.game >= GAME_UE5(2) || versions.ver >= EUnrealEngineObjectUE5Version.DATA_RESOURCES) {
+            // InlineBulkDataSection moved the bulk data table after the export data. Unversioned packages show it by
+            // having no room for the old table: from UE5.4 the old layout always leaves at least 16 bytes here.
+            val hasInlineBulkDataSection = zenVersion >= EZenPackageVersion.InlineBulkDataSection
+                || (!summary.bHasVersioningInfo && versions.game >= GAME_UE5(4) && summary.importedPublicExportHashesOffset - Ar.pos() < 8)
+
+            if (!hasInlineBulkDataSection && (versions.game >= GAME_UE5(2) || versions.ver >= EUnrealEngineObjectUE5Version.DATA_RESOURCES)) {
                 if (versions.game >= GAME_UE5(4)) {
                     val pad = Ar.readInt64()
                     Ar.skip(pad)
@@ -111,6 +120,10 @@ class IoPackage : Package {
             val exportCount = (summary.exportBundleEntriesOffset - summary.exportMapOffset) / FExportMapEntry.SIZE
             exportMap = Array(exportCount) { FExportMapEntry(Ar) }
             exportsLazy = (arrayOfNulls<Lazy<UObject>>(exportCount) as Array<Lazy<UObject>>).toMutableList()
+
+            if (hasInlineBulkDataSection && uasset.size > summary.headerSize.toInt()) {
+                bulkDataMap = readInlineBulkDataTable(uasset, summary, cellOffsets)
+            }
 
             Ar.seek(cellOffsets.cellImportMapOffset)
 
@@ -220,6 +233,39 @@ class IoPackage : Package {
             }
         }
         //logger.info { "Successfully parsed package : $name" }
+    }
+
+    // Layout: [header][exports, cell exports][pad to 8][int64 tableSize][entries]. Export offsets are relative to the header end.
+    private fun readInlineBulkDataTable(uasset: ByteArray, summary: FZenPackageSummary, cellOffsets: FZenPackageCellOffsets): Array<FBulkDataMapEntry> {
+        val headerSize = summary.headerSize.toLong()
+        val dataSize = uasset.size - headerSize
+        var lastExportEnd = 0L
+        fun addExport(offset: Long, size: Long) {
+            if (offset < 0 || size < 0 || size > dataSize || offset > dataSize - size) {
+                throw ParserException("Corrupt Zen header in $fileName: an export lies outside the package data")
+            }
+            lastExportEnd = maxOf(lastExportEnd, offset + size)
+        }
+        for (export in exportMap) {
+            addExport(export.cookedSerialOffset.toLong(), export.cookedSerialSize.toLong())
+        }
+        // FCellExportMapEntry (40 bytes): CookedSerialOffset, CookedSerialLayoutSize, CookedSerialSize, CppClassInfo, PublicExportHash
+        val cellAr = FByteArchive(uasset, versions)
+        cellAr.seek(cellOffsets.cellExportMapOffset)
+        repeat((summary.exportBundleEntriesOffset - cellOffsets.cellExportMapOffset) / 40) {
+            val offset = cellAr.readInt64()
+            cellAr.skip(8)
+            val size = cellAr.readInt64()
+            cellAr.skip(16)
+            addExport(offset, size)
+        }
+        val tableAr = FByteArchive(uasset, versions)
+        tableAr.seek(align(headerSize + lastExportEnd, 8L).toInt())
+        val tableSize = tableAr.readInt64()
+        if (tableSize < 0 || tableSize > uasset.size - tableAr.pos()) {
+            throw ParserException("Corrupt Zen header in $fileName: inline bulk data table size $tableSize")
+        }
+        return Array((tableSize / FBulkDataMapEntry.SIZE).toInt()) { FBulkDataMapEntry(tableAr) }
     }
 
     // region Object resolvers

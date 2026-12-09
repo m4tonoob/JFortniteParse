@@ -143,8 +143,9 @@ object EZenPackageVersion {
     const val DataResourceTable = 1
     const val ImportedPackageNames = 2
     const val ExportDependencies = 3
+    const val InlineBulkDataSection = 4
 
-    const val Latest = ExportDependencies
+    const val Latest = InlineBulkDataSection
 }
 
 class FZenPackageVersioningInfo {

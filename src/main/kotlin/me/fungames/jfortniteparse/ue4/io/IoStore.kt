@@ -36,7 +36,8 @@ enum class EIoStoreTocVersion {
     ReplaceIoChunkHashWithIoHash,
     AddedSourceHashes,          // UE6.0 - header reserved7 became TocSourceHashCount
     ContainerEncryptionMethod,  // UE6.0 (Fortnite 42.10) - header carries EncryptionMethod + IV count; IV array follows the compression blocks
-    Fortnite4400,               // Fortnite 44.00 - same TOC layout as ContainerEncryptionMethod, Epic's name is not public yet.
+    TocPatchFlags,              // Fortnite 44.00 - Patch containers carry one flag byte per chunk
+    EncryptedTocSections,       // chunk IDs may be stored AES-CTR encrypted; decryption not ported (see FIoStoreTocResource)
 }
 
 const val IO_CONTAINER_FLAG_COMPRESSED = 1 shl 0
@@ -44,6 +45,7 @@ const val IO_CONTAINER_FLAG_ENCRYPTED  = 1 shl 1
 const val IO_CONTAINER_FLAG_SIGNED     = 1 shl 2
 const val IO_CONTAINER_FLAG_INDEXED    = 1 shl 3
 const val IO_CONTAINER_FLAG_ON_DEMAND  = 1 shl 4
+const val IO_CONTAINER_FLAG_PATCH      = 1 shl 5
 
 /**
  * I/O Store TOC header.
@@ -595,6 +597,14 @@ class FIoStoreTocResource {
             header.partitionSize = ULong.MAX_VALUE
         }
 
+        // CUE4Parse's decryption of these sections is untested and visibly broken; refuse rather than misread.
+        if (header.version >= EIoStoreTocVersion.EncryptedTocSections
+            && header.containerFlags and IO_CONTAINER_FLAG_ENCRYPTED != 0
+            && header.encryptionMethod != IO_ENCRYPTION_METHOD_NONE
+            && header.encryptionMethod != IO_ENCRYPTION_METHOD_AES) {
+            throw FIoStatusException(EIoErrorCode.CorruptToc, "UNSUPPORTED IoStore format: TOC v${header.version.ordinal} has encrypted TOC sections (EncryptedTocSections not ported)", tocBuffer)
+        }
+
         // Chunk IDs
         if (header.version >= EIoStoreTocVersion.PerfectHash) {
             chunkIdToIndex = hashMapOf()
@@ -635,7 +645,8 @@ class FIoStoreTocResource {
 
         // Encryption IVs (TOC version 10+). Sits between the compression blocks and the compression method names,
         // so a TOC that lies about its count would shift everything after it — check the count first.
-        val directoryIndexIVCount = if (header.containerFlags and IO_CONTAINER_FLAG_INDEXED != 0) 1u else 0u
+        // From EncryptedTocSections on, the directory index has no IV of its own.
+        val directoryIndexIVCount = if (header.version < EIoStoreTocVersion.EncryptedTocSections && header.containerFlags and IO_CONTAINER_FLAG_INDEXED != 0) 1u else 0u
         val expectedIVCount = if (header.encryptionMethod == IO_ENCRYPTION_METHOD_AES_CTR) header.tocCompressedBlockEntryCount + directoryIndexIVCount else 0u
         if (header.encryptionIVCount != expectedIVCount) {
             throw FIoStatusException(EIoErrorCode.CorruptToc, "TOC has ${header.encryptionIVCount} encryption IVs but method ${header.encryptionMethod} over ${header.tocCompressedBlockEntryCount} compression blocks needs $expectedIVCount", tocBuffer)
@@ -667,6 +678,12 @@ class FIoStoreTocResource {
         }/* else {
             chunkBlockSignatures = emptyArray()
         }*/
+
+        // Per-chunk patch flags (only bit 0 = Deleted is known); unused, skipped to reach the directory index.
+        if (header.version >= EIoStoreTocVersion.TocPatchFlags && header.containerFlags and IO_CONTAINER_FLAG_PATCH != 0) {
+            PakFileReader.logger.warn("Patch IoStore container: patch flag placement is unverified; a failed key test or garbled file list here means it is wrong")
+            tocBuffer.skip(header.tocEntryCount.toLong())
+        }
 
         // Directory index
         if (header.containerFlags and IO_CONTAINER_FLAG_INDEXED != 0 && header.directoryIndexSize > 0u) {
