@@ -112,6 +112,16 @@ object FortResources {
             ?: throw IllegalStateException("Failed to load a resource")
     }
 
+    // Exotic (EFortRarity.Transcendent) and Infinite (EFortRarity.Immortal); file letters do not match the enum names
+    val exoticBackground: BufferedImage by lazy {
+        ImageIO.read(FortResources.javaClass.getResourceAsStream("/icons/I512.png"))
+            ?: throw IllegalStateException("Failed to load a resource")
+    }
+    val infiniteBackground: BufferedImage by lazy {
+        ImageIO.read(FortResources.javaClass.getResourceAsStream("/icons/T512.png"))
+            ?: throw IllegalStateException("Failed to load a resource")
+    }
+
     // Fallback Icon
     val fallbackIcon: BufferedImage by lazy {
         ImageIO.read(FortResources.javaClass.getResourceAsStream("/icons/NoIcon.png"))
@@ -136,6 +146,8 @@ fun EFortRarity.getBackgroundImage() = when (this) {
     EFortRarity.Rare -> FortResources.rareBackground
     EFortRarity.Epic -> FortResources.epicBackground
     EFortRarity.Legendary -> FortResources.legendaryBackground
+    EFortRarity.Transcendent -> FortResources.exoticBackground
+    EFortRarity.Immortal -> FortResources.infiniteBackground
     else -> FortResources.mythicBackground
 }
 

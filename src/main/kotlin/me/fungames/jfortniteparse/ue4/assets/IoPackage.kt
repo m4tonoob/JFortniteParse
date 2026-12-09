@@ -63,15 +63,12 @@ class IoPackage : Package {
 
         if (versions.game >= GAME_UE5_BASE) {
             val summary = FZenPackageSummary(Ar)
-            var zenVersion = -1
-            if (summary.bHasVersioningInfo) {
-                val versioningInfo = FZenPackageVersioningInfo(Ar)
-                zenVersion = versioningInfo.version
-                if (!versions.explicitVer) {
-                    versions.ver = versioningInfo.packageVersion.value
-                    versions.customVersions = versioningInfo.customVersions.toList()
-                }
+            val versioningInfo = if (summary.bHasVersioningInfo) FZenPackageVersioningInfo(Ar) else null
+            if (versioningInfo != null && !versions.explicitVer) {
+                versions.ver = versioningInfo.packageVersion.value
+                versions.customVersions = versioningInfo.customVersions.toList()
             }
+            val zenVersion = versioningInfo?.version ?: -1
             cookedHeaderSize = summary.cookedHeaderSize.toInt()
 
             if (!summary.bHasVersioningInfo && versions.ver >= EUnrealEngineObjectUE5Version.VERSE_CELLS) {
