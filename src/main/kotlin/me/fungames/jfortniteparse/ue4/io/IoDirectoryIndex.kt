@@ -47,16 +47,17 @@ class FIoDirectoryIndexResource {
 
 /**
  * [directoryIndexIv] is the AES-CTR nonce for the directory index (TOC version 10+, AES_CTR containers).
- * Null means the classic AES-ECB scheme.
+ * Null means the classic AES-ECB scheme. [initialBlock] is the CTR block the index starts at (non-zero when it
+ * continues an encrypted chunk ID section, TOC version 12+).
  */
-class FIoDirectoryIndexReaderImpl(buffer: ByteArray, decryptionKey: ByteArray?, directoryIndexIv: FIoStoreEncryptionIV? = null) : FIoDirectoryIndexReader {
+class FIoDirectoryIndexReaderImpl(buffer: ByteArray, decryptionKey: ByteArray?, directoryIndexIv: FIoStoreEncryptionIV? = null, initialBlock: Int = 0) : FIoDirectoryIndexReader {
     var directoryIndex = buffer.let {
         if (it.isEmpty()) {
             throw FIoStatus.INVALID.toException()
         }
         if (decryptionKey != null) {
             if (directoryIndexIv != null) {
-                Aes.cryptCtr(it, 0, it.size, decryptionKey, directoryIndexIv.bytes)
+                Aes.cryptCtr(it, 0, it.size, decryptionKey, directoryIndexIv.bytes, initialBlock)
             } else {
                 Aes.decryptData(it, decryptionKey)
             }

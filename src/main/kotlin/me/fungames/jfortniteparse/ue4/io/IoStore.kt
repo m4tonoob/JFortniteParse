@@ -2,6 +2,7 @@ package me.fungames.jfortniteparse.ue4.io
 
 import me.fungames.jfortniteparse.compression.Compression
 import me.fungames.jfortniteparse.encryption.aes.Aes
+import me.fungames.jfortniteparse.exceptions.InvalidAesKeyException
 import me.fungames.jfortniteparse.exceptions.ParserException
 import me.fungames.jfortniteparse.ue4.objects.core.misc.FGuid
 import me.fungames.jfortniteparse.ue4.pak.GameFile
@@ -37,7 +38,7 @@ enum class EIoStoreTocVersion {
     AddedSourceHashes,          // UE6.0 - header reserved7 became TocSourceHashCount
     ContainerEncryptionMethod,  // UE6.0 (Fortnite 42.10) - header carries EncryptionMethod + IV count; IV array follows the compression blocks
     TocPatchFlags,              // Fortnite 44.00 - Patch containers carry one flag byte per chunk
-    EncryptedTocSections,       // chunk IDs may be stored AES-CTR encrypted; decryption not ported (see FIoStoreTocResource)
+    EncryptedTocSections,       // Fortnite 44.10 - AES_CTR containers store their chunk IDs encrypted; the directory index continues that CTR stream
 }
 
 const val IO_CONTAINER_FLAG_COMPRESSED = 1 shl 0
@@ -81,7 +82,8 @@ class FIoStoreTocHeader {
     var tocSourceHashCount: UInt
     /** TOC version 10+: number of 12-byte IVs stored after the compression blocks (was reserved8[0]'s low half). */
     var encryptionIVCount: UInt
-    var reserved8: UInt
+    /** TOC version 12+: byte size of the chunk ID section (16-byte aligned when encrypted). Was reserved8[1]. */
+    var chunkIdsSize: UInt
     var reserved9: ULongArray //size: 4
 
     constructor(Ar: FArchive) {
@@ -114,7 +116,7 @@ class FIoStoreTocHeader {
         tocChunksWithoutPerfectHashCount = Ar.readUInt32()
         tocSourceHashCount = Ar.readUInt32()
         encryptionIVCount = Ar.readUInt32()
-        reserved8 = Ar.readUInt32()
+        chunkIdsSize = Ar.readUInt32()
         reserved9 = ULongArray(4) { Ar.readUInt64() }
         if (version < EIoStoreTocVersion.ContainerEncryptionMethod) {
             // Older TOCs left these bytes reserved (zero). The scheme is implied by the encrypted flag.
@@ -272,7 +274,7 @@ class FIoStoreReaderImpl : AbstractAesVfsReader {
             val decryptionKey = if (isEncrypted()) {
                 aesKey ?: throw ParserException("Reading an encrypted index requires a valid encryption key")
             } else null
-            val out = FIoDirectoryIndexReaderImpl(tocResource.directoryIndexBuffer!!, decryptionKey, directoryIndexIv())
+            val out = FIoDirectoryIndexReaderImpl(tocResource.directoryIndexBuffer!!, decryptionKey, directoryIndexIv(), tocResource.directoryIndexInitialBlock)
             tocResource.directoryIndexBuffer = null
             _directoryIndexReader = out
             return out
@@ -325,8 +327,30 @@ class FIoStoreReaderImpl : AbstractAesVfsReader {
     override fun isEncrypted() = (tocResource.header.containerFlags and IO_CONTAINER_FLAG_ENCRYPTED) != 0
     val isAesCtr get() = tocResource.header.encryptionMethod == IO_ENCRYPTION_METHOD_AES_CTR
 
-    /** The directory index's nonce is the last IV in the TOC (AES_CTR containers only). */
-    private fun directoryIndexIv() = if (isAesCtr) tocResource.encryptionIVs.last() else null
+    /**
+     * The directory index's nonce (AES_CTR containers only): the runtime-block section IV when the TOC has encrypted
+     * sections (the index continues the chunk ID stream, see [FIoStoreTocResource.directoryIndexInitialBlock]), else the last IV.
+     */
+    private fun directoryIndexIv() = when {
+        !isAesCtr -> null
+        tocResource.hasEncryptedTocSections -> tocResource.tocSectionsIVs[FIoStoreTocResource.RUNTIME_BLOCK_IV_INDEX]
+        else -> tocResource.encryptionIVs.last()
+    }
+
+    /** Encrypted-sections containers can't resolve chunks until the chunk IDs are decrypted with the mounted key. */
+    private fun ensureSectionsDecrypted() {
+        if (tocResource.sectionsDecrypted) return
+        // Same lock as directoryIndexReader, which consumes the index buffer this test reads.
+        synchronized(directoryIndexReaderLock) {
+            if (tocResource.sectionsDecrypted) return
+            val key = aesKey ?: throw ParserException("Reading encrypted TOC sections requires a valid encryption key")
+            // Mounting sets the key without testing it; check against the index before touching the chunk IDs.
+            if (tocResource.directoryIndexBuffer != null && !testAesKey(key)) {
+                throw InvalidAesKeyException("Key does not decrypt the directory index of $path")
+            }
+            tocResource.decryptSections(key)
+        }
+    }
 
     /** Decrypts one raw compression block in place with whichever scheme the container declares. */
     private fun decryptBlock(buffer: ByteArray, rawSize: Int, blockIndex: Int) {
@@ -346,12 +370,13 @@ class FIoStoreReaderImpl : AbstractAesVfsReader {
         if (!isEncrypted()) return true
         if (!isAesCtr) return super.testAesKey(key)
         val probe = indexCheckBytes().copyOf(min(indexCheckBytes().size, MAX_MOUNTPOINT_TEST_LENGTH))
-        Aes.cryptCtr(probe, 0, probe.size, key, directoryIndexIv()!!.bytes)
+        Aes.cryptCtr(probe, 0, probe.size, key, directoryIndexIv()!!.bytes, tocResource.directoryIndexInitialBlock)
         return isValidIndex(probe)
     }
 
     override fun readIndex(): List<GameFile> {
         val start = System.currentTimeMillis()
+        ensureSectionsDecrypted()
         val files = mutableListOf<GameFile>()
         val directoryIndex = directoryIndexReader
         if (directoryIndex != null) {
@@ -380,6 +405,7 @@ class FIoStoreReaderImpl : AbstractAesVfsReader {
     }
 
     fun enumerateChunks(callback: (FIoStoreTocChunkInfo) -> Boolean) {
+        ensureSectionsDecrypted()
         for (chunkIndex in tocResource.chunkIds.indices) {
             val chunkInfo = getTocChunkInfo(chunkIndex)
             if (!callback(chunkInfo)) {
@@ -389,6 +415,7 @@ class FIoStoreReaderImpl : AbstractAesVfsReader {
     }
 
     fun getChunkInfo(chunkId: FIoChunkId): FIoStoreTocChunkInfo {
+        ensureSectionsDecrypted()
         val tocEntryIndex = tocResource.getTocEntryIndex(chunkId)
         if (tocEntryIndex != -1) {
             return getTocChunkInfo(tocEntryIndex)
@@ -398,6 +425,7 @@ class FIoStoreReaderImpl : AbstractAesVfsReader {
     }
 
     fun getChunkInfo(tocEntryIndex: Int): FIoStoreTocChunkInfo {
+        ensureSectionsDecrypted()
         if (tocEntryIndex < tocResource.chunkIds.size) {
             return getTocChunkInfo(tocEntryIndex)
         } else {
@@ -411,6 +439,7 @@ class FIoStoreReaderImpl : AbstractAesVfsReader {
     }
 
     fun read(chunkId: FIoChunkId/*, options: FIoReadOptions = FIoReadOptions()*/): ByteArray {
+        ensureSectionsDecrypted()
         val offsetAndLength = tocResource.getOffsetAndLength(chunkId)
             ?: throw FIoStatusException(EIoErrorCode.NotFound, "Unknown chunk ID")
 
@@ -556,6 +585,9 @@ const val TOC_READ_OPTION_READ_ALL = TOC_READ_OPTION_READ_DIRECTORY_INDEX or TOC
 class FIoStoreTocResource {
     companion object {
         const val COMPRESSION_METHOD_NAME_LEN = 32
+        /** TOC version 12+: an encrypted-sections TOC stores this many section IVs; the runtime block (chunk IDs + directory index) uses the first. */
+        const val ENCRYPTED_TOC_SECTION_IV_COUNT = 2
+        const val RUNTIME_BLOCK_IV_INDEX = 0
     }
 
     var header: FIoStoreTocHeader
@@ -566,6 +598,11 @@ class FIoStoreTocResource {
     var compressionBlocks: Array<FIoStoreTocCompressedBlockEntry>
     /** AES_CTR containers: one IV per compression block, plus a final one for the directory index when indexed. Empty otherwise. */
     var encryptionIVs: Array<FIoStoreEncryptionIV> = emptyArray()
+    /** Encrypted-sections TOCs only: the section IVs (see [ENCRYPTED_TOC_SECTION_IV_COUNT]). Empty otherwise. */
+    var tocSectionsIVs: Array<FIoStoreEncryptionIV> = emptyArray()
+    /** Encrypted-sections TOCs only: the chunk ID section as stored, until [decryptSections] replaces it with [chunkIds]. */
+    @Volatile
+    private var encryptedChunkIds: ByteArray? = null
     var compressionMethods: Array<String>
     //var chunkBlockSignatures: Array<ByteArray> // FSHAHash
     var chunkMetas: Array<FIoStoreTocEntryMeta>
@@ -597,16 +634,13 @@ class FIoStoreTocResource {
             header.partitionSize = ULong.MAX_VALUE
         }
 
-        // CUE4Parse's decryption of these sections is untested and visibly broken; refuse rather than misread.
-        if (header.version >= EIoStoreTocVersion.EncryptedTocSections
-            && header.containerFlags and IO_CONTAINER_FLAG_ENCRYPTED != 0
-            && header.encryptionMethod != IO_ENCRYPTION_METHOD_NONE
-            && header.encryptionMethod != IO_ENCRYPTION_METHOD_AES) {
-            throw FIoStatusException(EIoErrorCode.CorruptToc, "UNSUPPORTED IoStore format: TOC v${header.version.ordinal} has encrypted TOC sections (EncryptedTocSections not ported)", tocBuffer)
-        }
-
         // Chunk IDs
-        if (header.version >= EIoStoreTocVersion.PerfectHash) {
+        if (hasEncryptedTocSections) {
+            // Unreadable until the key arrives; decryptSections() fills chunkIds and the lookup map.
+            chunkIdToIndex = hashMapOf()
+            chunkIds = emptyArray()
+            encryptedChunkIds = tocBuffer.read(header.chunkIdsSize.toInt())
+        } else if (header.version >= EIoStoreTocVersion.PerfectHash) {
             chunkIdToIndex = hashMapOf()
             chunkIds = Array(header.tocEntryCount.toInt()) { FIoChunkId(tocBuffer) }
         } else {
@@ -635,9 +669,7 @@ class FIoStoreTocResource {
         }
         if (chunksWithoutPerfectHashCount > 0u) {
             chunkIndicesWithoutPerfectHash = Array(chunksWithoutPerfectHashCount.toInt()) { tocBuffer.readInt32() }
-            for (chunkIndexWithoutPerfectHash in chunkIndicesWithoutPerfectHash!!) {
-                chunkIdToIndex[chunkIds[chunkIndexWithoutPerfectHash]] = chunkIndexWithoutPerfectHash
-            }
+            if (!hasEncryptedTocSections) indexChunksWithoutPerfectHash()
         }
 
         // Compression blocks
@@ -652,6 +684,9 @@ class FIoStoreTocResource {
             throw FIoStatusException(EIoErrorCode.CorruptToc, "TOC has ${header.encryptionIVCount} encryption IVs but method ${header.encryptionMethod} over ${header.tocCompressedBlockEntryCount} compression blocks needs $expectedIVCount", tocBuffer)
         }
         encryptionIVs = Array(header.encryptionIVCount.toInt()) { FIoStoreEncryptionIV(tocBuffer) }
+        if (hasEncryptedTocSections) {
+            tocSectionsIVs = Array(ENCRYPTED_TOC_SECTION_IV_COUNT) { FIoStoreEncryptionIV(tocBuffer) }
+        }
 
         // Compression methods
         compressionMethods = Array(header.compressionMethodNameCount.toInt() + 1) {
@@ -672,7 +707,9 @@ class FIoStoreTocResource {
             /*var tocSignature = tocBuffer.read(hashSize)
             var blockSignature = tocBuffer.read(hashSize)
             chunkBlockSignatures = Array(header.tocCompressedBlockEntryCount.toInt()) { tocBuffer.read(20) }*/
-            tocBuffer.skip(hashSize + hashSize + header.tocCompressedBlockEntryCount.toInt() * 20L)
+            // Encrypted-sections TOCs add a third signature (over the IVs) after the block signature.
+            val signatureCount = if (hasEncryptedTocSections) 3 else 2
+            tocBuffer.skip(hashSize.toLong() * signatureCount + header.tocCompressedBlockEntryCount.toInt() * 20L)
 
             // You could verify hashes here but nah
         }/* else {
@@ -712,7 +749,49 @@ class FIoStoreTocResource {
         }
     }
 
+    /** TOC version 12+ AES_CTR containers: the chunk ID section (and the directory index after it) is encrypted. */
+    val hasEncryptedTocSections get() = header.version >= EIoStoreTocVersion.EncryptedTocSections
+        && header.containerFlags and IO_CONTAINER_FLAG_ENCRYPTED != 0
+        && header.encryptionMethod == IO_ENCRYPTION_METHOD_AES_CTR
+
+    /** AES blocks the chunk ID section occupies; the directory index's CTR stream starts at this block. */
+    val directoryIndexInitialBlock get() = if (hasEncryptedTocSections) (header.chunkIdsSize / Aes.BLOCK_SIZE.toUInt()).toInt() else 0
+
+    /** Decrypts the chunk ID section once the key is known. A no-op for TOCs without encrypted sections. */
+    @Synchronized
+    fun decryptSections(key: ByteArray) {
+        val encrypted = encryptedChunkIds ?: return
+        if (header.chunkIdsSize % Aes.BLOCK_SIZE.toUInt() != 0u || header.chunkIdsSize < header.tocEntryCount * 12u) {
+            throw FIoStatusException(EIoErrorCode.CorruptToc, "Encrypted chunk ID section is ${header.chunkIdsSize} bytes for ${header.tocEntryCount} entries")
+        }
+        val decrypted = encrypted.copyOf()
+        Aes.cryptCtr(decrypted, 0, decrypted.size, key, tocSectionsIVs[RUNTIME_BLOCK_IV_INDEX].bytes)
+        val ar = FByteArchive(decrypted)
+        chunkIds = Array(header.tocEntryCount.toInt()) { FIoChunkId(ar) }
+        indexChunksWithoutPerfectHash()
+        // A wrong key yields chunk IDs that don't hash to their own slots; keep the encrypted copy so a right key can retry.
+        if (chunkIds.indices.any { lookupTocEntryIndex(chunkIds[it]) != it }) {
+            chunkIds = emptyArray()
+            chunkIdToIndex.clear()
+            throw InvalidAesKeyException("Key does not decrypt the TOC's chunk IDs")
+        }
+        encryptedChunkIds = null // written last: @Volatile publishes chunkIds and chunkIdToIndex
+    }
+
+    val sectionsDecrypted get() = encryptedChunkIds == null
+
+    private fun indexChunksWithoutPerfectHash() {
+        for (chunkIndexWithoutPerfectHash in chunkIndicesWithoutPerfectHash ?: return) {
+            chunkIdToIndex[chunkIds[chunkIndexWithoutPerfectHash]] = chunkIndexWithoutPerfectHash
+        }
+    }
+
     fun getTocEntryIndex(chunkId: FIoChunkId): Int {
+        check(sectionsDecrypted) { "Chunk IDs are still encrypted; decryptSections() must run first" }
+        return lookupTocEntryIndex(chunkId)
+    }
+
+    private fun lookupTocEntryIndex(chunkId: FIoChunkId): Int {
         val chunkPerfectHashSeeds = chunkPerfectHashSeeds
         if (chunkPerfectHashSeeds != null) {
             val chunkCount = header.tocEntryCount
