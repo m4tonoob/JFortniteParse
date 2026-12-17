@@ -36,6 +36,7 @@ public class AthenaRewardEventGraph extends FortPersistableItemDefinition {
         public Integer KeyCount;
         public Integer MinKeyCountToUnlock;
         public Integer DaysFromEventStartToUnlock;
+        public Integer NumNodeUnlocksRequired;
         public FGameplayTagContainer ChildNodes;
         public FGameplayTagContainer ParentNodes;
         public FGameplayTag NodeTag;
