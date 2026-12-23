@@ -192,6 +192,8 @@ object ObjectTypeRegistry {
         registerClass(FortCosmeticVariant::class.java)
         registerClass(FortCosmeticVariantBackedByArray::class.java)
         registerClass(FortCurrencyItemDefinition::class.java)
+        registerClass(FortCustomizableObjectParameterVariant::class.java)
+        registerClass(FortCustomizableObjectSprayVariant::class.java)
         registerClass(FortDailyRewardScheduleDefinitions::class.java)
         registerClass(FortDailyRewardScheduleTokenDefinition::class.java)
         registerClass(FortDecoItemDefinition::class.java)
