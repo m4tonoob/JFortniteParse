@@ -8,6 +8,7 @@ import me.fungames.jfortniteparse.ue4.objects.core.misc.FGuid
 import me.fungames.jfortniteparse.ue4.objects.uobject.FName
 import me.fungames.jfortniteparse.ue4.versions.*
 import me.fungames.jfortniteparse.ue4.versions.EUnrealEngineObjectUE5Version.PROPERTY_TAG_COMPLETE_TYPE_NAME
+import me.fungames.jfortniteparse.ue4.versions.EUnrealEngineObjectUE5Version.PROPERTY_TAG_EXTENSION_AND_OVERRIDABLE_SERIALIZATION
 import me.fungames.jfortniteparse.util.INDEX_NONE
 import java.lang.reflect.Type
 
@@ -138,7 +139,7 @@ class FPropertyTag {
                         propertyGuid = FGuid(Ar)
                 }
 
-                if (FUE5MainStreamObjectVersion.get(Ar) >= FUE5MainStreamObjectVersion.PROPERTY_TAG_EXTENSION_AND_OVERRIDABLE_SERIALIZATION) {
+                if (Ar.ver >= PROPERTY_TAG_EXTENSION_AND_OVERRIDABLE_SERIALIZATION) {
                     val tagExtensions = Ar.read()
                     if (EPropertyTagExtension.hasFlag(tagExtensions, EPropertyTagExtension.OverridableInformation)) {
                         val overrideOperation = Ar.read()
