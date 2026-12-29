@@ -45,7 +45,10 @@ abstract class FileProvider {
     open val gameName: String
         get() {
             if (_gameName.isEmpty()) {
-                _gameName = files.keys.firstOrNull { !it.substringBefore('/').endsWith("engine") }?.substringBefore('/') ?: ""
+                // The files have no fixed order, so the first folder can be a plugin's
+                val path = files.keys.firstOrNull { it.endsWith(".uproject") }
+                    ?: files.keys.firstOrNull { !it.substringBefore('/').endsWith("engine") }
+                _gameName = path?.substringBefore('/') ?: ""
             }
             return _gameName
         }
